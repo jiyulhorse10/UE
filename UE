@@ -1,0 +1,322 @@
+--[[
+    LOCALX UNNAMED-STYLE RIVALS
+    Clean rebuild from UE structure reference
+    No webhook / no logger
+]]
+
+assert(Drawing, "[Localx] Drawing API required")
+
+local Players           = game:GetService("Players")
+local RunService        = game:GetService("RunService")
+local UserInputService  = game:GetService("UserInputService")
+local HttpService       = game:GetService("HttpService")
+local Camera            = workspace.CurrentCamera
+local LocalPlayer       = Players.LocalPlayer
+local Mouse             = LocalPlayer:GetMouse()
+
+local Settings = {
+    ESP = {
+        Enabled     = true,
+        Box         = true,
+        Name        = true,
+        Distance    = true,
+        HealthBar   = true,
+        Tracer      = false,
+        TeamCheck   = true,
+        MaxDist     = 900,
+        BoxColor    = Color3.fromRGB(255, 40, 40),
+        NameColor   = Color3.fromRGB(255, 255, 255),
+        TracerColor = Color3.fromRGB(255, 60, 60),
+    },
+    Aimbot = {
+        Enabled     = true,
+        Silent      = true,
+        FOV         = 110,
+        Smooth      = 0.15,
+        Part        = "Head",
+        TeamCheck   = true,
+        Prediction  = 0.11,
+        ShowFOV     = true,
+        HoldKey     = Enum.UserInputType.MouseButton2,
+    },
+    Trigger = {
+        Enabled     = false,
+        Delay       = 0.04,
+        MaxDist     = 15,
+    },
+    Misc = {
+        Speed       = false,
+        SpeedVal    = 22,
+        InfJump     = false,
+    }
+}
+
+-- Drawing objects
+local FOV = Drawing.new("Circle")
+FOV.Thickness = 1
+FOV.NumSides = 64
+FOV.Filled = false
+FOV.Transparency = 0.65
+FOV.Color = Color3.fromRGB(255, 255, 255)
+FOV.Visible = false
+
+local ESPCache = {}
+
+local function IsEnemy(plr)
+    if plr == LocalPlayer then return false end
+    local my = LocalPlayer:GetAttribute("TeamID")
+    local th = plr:GetAttribute("TeamID")
+    if my \~= nil and th \~= nil then
+        return my \~= th
+    end
+    if plr.Team and LocalPlayer.Team then
+        return plr.Team \~= LocalPlayer.Team
+    end
+    return true
+end
+
+local function Char(plr)
+    return plr.Character
+end
+
+local function Root(c)
+    return c and (c:FindFirstChild("HumanoidRootPart") or c:FindFirstChild("UpperTorso") or c:FindFirstChild("Torso"))
+end
+
+local function Hum(c)
+    return c and c:FindFirstChildOfClass("Humanoid")
+end
+
+local function W2S(v3)
+    local s, o = Camera:WorldToViewportPoint(v3)
+    return Vector2.new(s.X, s.Y), o, s.Z
+end
+
+local function Create(plr)
+    if ESPCache[plr] then return end
+    local t = {
+        Box     = Drawing.new("Square"),
+        Name    = Drawing.new("Text"),
+        Dist    = Drawing.new("Text"),
+        Health  = Drawing.new("Line"),
+        Tracer  = Drawing.new("Line"),
+    }
+    t.Box.Thickness = 1
+    t.Box.Filled = false
+    t.Box.Color = Settings.ESP.BoxColor
+    t.Name.Size = 13
+    t.Name.Center = true
+    t.Name.Outline = true
+    t.Name.Color = Settings.ESP.NameColor
+    t.Dist.Size = 12
+    t.Dist.Center = true
+    t.Dist.Outline = true
+    t.Dist.Color = Color3.fromRGB(200, 200, 200)
+    t.Health.Thickness = 2
+    t.Tracer.Thickness = 1
+    t.Tracer.Color = Settings.ESP.TracerColor
+    for _, v in pairs(t) do v.Visible = false end
+    ESPCache[plr] = t
+end
+
+local function Destroy(plr)
+    local t = ESPCache[plr]
+    if not t then return end
+    for _, v in pairs(t) do pcall(function() v:Remove() end) end
+    ESPCache[plr] = nil
+end
+
+local function UpdateESP()
+    local myRoot = Root(Char(LocalPlayer))
+    local origin = myRoot and myRoot.Position or Camera.CFrame.Position
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if not Settings.ESP.Enabled or not IsEnemy(plr) then
+            if ESPCache[plr] then
+                for _, d in pairs(ESPCache[plr]) do d.Visible = false end
+            end
+            continue
+        end
+
+        Create(plr)
+        local obj = ESPCache[plr]
+        local c = Char(plr)
+        local r = Root(c)
+        local h = Hum(c)
+
+        if not r or not h or h.Health <= 0 then
+            for _, d in pairs(obj) do d.Visible = false end
+            continue
+        end
+
+        local dist = (r.Position - origin).Magnitude
+        if dist > Settings.ESP.MaxDist then
+            for _, d in pairs(obj) do d.Visible = false end
+            continue
+        end
+
+        local head = c:FindFirstChild("Head")
+        local headPos = head and head.Position or r.Position + Vector3.new(0, 1.6, 0)
+        local top, on1 = W2S(headPos + Vector3.new(0, 0.35, 0))
+        local bot, on2 = W2S(r.Position - Vector3.new(0, 2.4, 0))
+
+        if not (on1 or on2) then
+            for _, d in pairs(obj) do d.Visible = false end
+            continue
+        end
+
+        local height = math.abs(top.Y - bot.Y)
+        local width  = height * 0.52
+        local pos    = Vector2.new(top.X - width/2, top.Y)
+
+        if Settings.ESP.Box then
+            obj.Box.Size = Vector2.new(width, height)
+            obj.Box.Position = pos
+            obj.Box.Visible = true
+        else
+            obj.Box.Visible = false
+        end
+
+        if Settings.ESP.Name then
+            obj.Name.Text = plr.DisplayName or plr.Name
+            obj.Name.Position = Vector2.new(top.X, top.Y - 15)
+            obj.Name.Visible = true
+        else
+            obj.Name.Visible = false
+        end
+
+        if Settings.ESP.Distance then
+            obj.Dist.Text = ("[%d]"):format(math.floor(dist))
+            obj.Dist.Position = Vector2.new(bot.X, bot.Y + 2)
+            obj.Dist.Visible = true
+        else
+            obj.Dist.Visible = false
+        end
+
+        if Settings.ESP.HealthBar then
+            local ratio = math.clamp(h.Health / h.MaxHealth, 0, 1)
+            local barH = height * ratio
+            obj.Health.From = Vector2.new(pos.X - 5, pos.Y + height)
+            obj.Health.To   = Vector2.new(pos.X - 5, pos.Y + height - barH)
+            obj.Health.Color = Color3.fromRGB(255*(1-ratio), 255*ratio, 40)
+            obj.Health.Visible = true
+        else
+            obj.Health.Visible = false
+        end
+
+        if Settings.ESP.Tracer then
+            obj.Tracer.From = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y)
+            obj.Tracer.To = Vector2.new(bot.X, bot.Y)
+            obj.Tracer.Visible = true
+        else
+            obj.Tracer.Visible = false
+        end
+    end
+end
+
+local Holding = false
+UserInputService.InputBegan:Connect(function(i, g)
+    if g then return end
+    if i.UserInputType == Settings.Aimbot.HoldKey then
+        Holding = true
+    end
+end)
+UserInputService.InputEnded:Connect(function(i)
+    if i.UserInputType == Settings.Aimbot.HoldKey then
+        Holding = false
+    end
+end)
+
+local function Closest()
+    local best, bestD = nil, Settings.Aimbot.FOV
+    local mouse = UserInputService:GetMouseLocation()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if not IsEnemy(plr) then continue end
+        local c = Char(plr)
+        local h = Hum(c)
+        if not h or h.Health <= 0 then continue end
+        local part = c:FindFirstChild(Settings.Aimbot.Part) or Root(c)
+        if not part then continue end
+        local s, on = W2S(part.Position)
+        if not on then continue end
+        local d = (Vector2.new(s.X, s.Y) - mouse).Magnitude
+        if d < bestD then
+            bestD = d
+            best = part
+        end
+    end
+    return best
+end
+
+local lastTrig = 0
+local function AimLogic()
+    FOV.Position = UserInputService:GetMouseLocation()
+    FOV.Radius = Settings.Aimbot.FOV
+    FOV.Visible = Settings.Aimbot.Enabled and Settings.Aimbot.ShowFOV
+
+    if not Settings.Aimbot.Enabled or not Holding then return end
+    local t = Closest()
+    if not t then return end
+
+    local pos = t.Position
+    if Settings.Aimbot.Prediction > 0 then
+        local r = Root(t.Parent)
+        if r and r.AssemblyLinearVelocity then
+            pos = pos + r.AssemblyLinearVelocity * Settings.Aimbot.Prediction
+        end
+    end
+
+    local goal = CFrame.new(Camera.CFrame.Position, pos)
+    Camera.CFrame = Camera.CFrame:Lerp(goal, Settings.Aimbot.Smooth)
+end
+
+local function TriggerLogic()
+    if not Settings.Trigger.Enabled then return end
+    if tick() - lastTrig < Settings.Trigger.Delay then return end
+    local t = Closest()
+    if not t then return end
+    local s = W2S(t.Position)
+    local m = UserInputService:GetMouseLocation()
+    if (Vector2.new(s.X, s.Y) - m).Magnitude <= Settings.Trigger.MaxDist then
+        mouse1press()
+        task.wait(0.015)
+        mouse1release()
+        lastTrig = tick()
+    end
+end
+
+local function MiscLogic()
+    local h = Hum(Char(LocalPlayer))
+    if not h then return end
+    if Settings.Misc.Speed then
+        h.WalkSpeed = Settings.Misc.SpeedVal
+    end
+end
+
+UserInputService.JumpRequest:Connect(function()
+    if Settings.Misc.InfJump then
+        local h = Hum(Char(LocalPlayer))
+        if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end
+    end
+end)
+
+Players.PlayerRemoving:Connect(Destroy)
+for _, p in ipairs(Players:GetPlayers()) do
+    if p \~= LocalPlayer then Create(p) end
+end
+Players.PlayerAdded:Connect(function(p)
+    p.CharacterAdded:Connect(function()
+        task.wait(0.4)
+        Create(p)
+    end)
+end)
+
+RunService.RenderStepped:Connect(function()
+    UpdateESP()
+    AimLogic()
+    TriggerLogic()
+    MiscLogic()
+end)
+
+print("[Localx Unnamed-Style] Rivals ready")
+print("Hold RMB = Aimbot | Settings table에서 바로 수정")
